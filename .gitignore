@@ -1,0 +1,26 @@
+# Environnements virtuels Python
+.venv/
+venv/
+env/
+
+# Cache Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+
+# Variables d'environnement locales
+.env
+
+# Données locales éventuelles
+chroma_local/
+data/
+
+# Fichiers IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Document de planification local (optionnel : retirez cette ligne si vous voulez versionner le PDF)
+*.pdf
