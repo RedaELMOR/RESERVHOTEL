@@ -137,12 +137,13 @@ def demo_concurrent_reservations(
     date_debut: str = "2026-12-20",
     date_fin: str = "2026-12-25",
 ) -> list[dict]:
+    get_redis_client()
     barrier = threading.Barrier(2)
     results: dict[str, dict] = {}
 
     def reserve(client_nom: str) -> None:
         barrier.wait()
-        results[client_nom] = book_room_safely(
+        res = book_room_safely(
             client_nom=client_nom,
             hotel_id=hotel_id,
             room_id=room_id,
@@ -150,6 +151,7 @@ def demo_concurrent_reservations(
             date_fin=date_fin,
             simulate_delay=0.4,
         )
+        results[client_nom] = {"client": client_nom, **res}
 
     threads = [
         threading.Thread(target=reserve, args=(client_nom,))
@@ -160,7 +162,7 @@ def demo_concurrent_reservations(
     for thread in threads:
         thread.join()
 
-    # Remove only the successful demo booking so repeated demonstrations stay isolated.
+    # Supprime la réservation de test pour pouvoir relancer la démo
     reservation_ids = [
         result["reservation"]["_id"]
         for result in results.values()
@@ -171,8 +173,7 @@ def demo_concurrent_reservations(
     return [results[name] for name in ("Alice", "Bob")]
 
 
-def query_1_inspect_city_cache(ville: str = "Agadir", limit: int = 20) -> dict:
-    """Inspect the city cache entry; limit is retained for the mission-sheet interface."""
+def query_1_inspect_city_cache(ville: str = "Agadir") -> dict:
     r = get_redis_client()
     key = _build_city_cache_key(ville)
     value = r.get(key)
@@ -201,7 +202,9 @@ def query_2_inspect_active_locks() -> list[dict]:
 if __name__ == "__main__":
     r = get_redis_client()
     print("Redis ping:", r.ping())
+    invalidate_city_cache("Agadir")
     miss = get_hotels_by_city_cached("Agadir")
+    time.sleep(1.1)
     hit = get_hotels_by_city_cached("Agadir")
     print(f"Cache {miss['source']} : {miss['duration_ms']} ms, TTL {miss['ttl']} s")
     print(f"Cache {hit['source']} : {hit['duration_ms']} ms, TTL {hit['ttl']} s")
