@@ -13,7 +13,7 @@ from config import (
     REDIS_HOST,
     REDIS_PORT,
 )
-from mongo_service import create_reservation_in_mongo, search_hotels_by_city
+from mongo_service import create_reservation_in_mongo, get_db, search_hotels_by_city
 
 _redis_client: redis.Redis | None = None
 
@@ -52,35 +52,50 @@ def get_hotels_by_city_cached(
     date_debut: str | None = None,
     date_fin: str | None = None,
 ) -> dict:
-    # TODO: lire cache_key dans Redis (GET).
-    # HIT -> retourner {"source": "REDIS_CACHE", "ttl": r.ttl(key), "duration_ms": ..., "data": json.loads(cached)}
-    # MISS -> appeler search_hotels_by_city(...), stocker avec r.setex(key, CACHE_TTL_SECONDS, json.dumps(hotels)),
-    #         puis retourner {"source": "MONGODB", "ttl": CACHE_TTL_SECONDS, "duration_ms": ..., "data": hotels}
     t0 = time.perf_counter()
+    r = get_redis_client()
+    cache_key = _build_city_cache_key(ville, date_debut, date_fin)
+    cached = r.get(cache_key)
+    if cached is not None:
+        data = json.loads(cached)
+        ttl = r.ttl(cache_key)
+        return {
+            "source": "REDIS_CACHE",
+            "ttl": max(0, ttl),
+            "duration_ms": round((time.perf_counter() - t0) * 1000, 2),
+            "data": data,
+        }
+
     hotels = search_hotels_by_city(ville=ville, date_debut=date_debut, date_fin=date_fin)
+    r.setex(cache_key, CACHE_TTL_SECONDS, json.dumps(hotels, ensure_ascii=False))
     duration_ms = round((time.perf_counter() - t0) * 1000, 2)
     return {
         "source": "MONGODB",
-        "ttl": None,
+        "ttl": CACHE_TTL_SECONDS,
         "duration_ms": duration_ms,
         "data": hotels,
     }
 
 
 def invalidate_city_cache(ville: str) -> int:
-    # TODO: supprimer les clés correspondant à f"cache:city:{ville.strip().lower()}:*" via scan_iter + delete
-    return 0
+    r = get_redis_client()
+    keys = list(r.scan_iter(match=f"cache:city:{ville.strip().lower()}:*"))
+    return int(r.delete(*keys)) if keys else 0
 
 
 def acquire_room_lock(room_id: str, ttl_seconds: int = LOCK_TTL_SECONDS) -> str | None:
-    # TODO: poser un verrou atomique avec r.set(f"lock:room:{room_id}", token, nx=True, ex=ttl_seconds)
-    # Retourner le token (str(uuid.uuid4())) si acquis, sinon None
-    raise NotImplementedError("acquire_room_lock non implémenté")
+    token = str(uuid.uuid4())
+    acquired = get_redis_client().set(
+        f"lock:room:{room_id}", token, nx=True, ex=ttl_seconds
+    )
+    return token if acquired else None
 
 
 def release_room_lock(room_id: str, token: str) -> bool:
-    # TODO: exécuter r.eval(UNLOCK_LUA_SCRIPT, 1, f"lock:room:{room_id}", token)
-    raise NotImplementedError("release_room_lock non implémenté")
+    released = get_redis_client().eval(
+        UNLOCK_LUA_SCRIPT, 1, f"lock:room:{room_id}", token
+    )
+    return bool(released)
 
 
 def book_room_safely(
@@ -91,17 +106,29 @@ def book_room_safely(
     date_fin: str,
     simulate_delay: float = 0.0,
 ) -> dict:
-    # TODO: acquérir le verrou via acquire_room_lock(room_id).
-    # Si None -> retourner {"success": False, "locked_by_redis": True, "error": "Chambre en cours de réservation."}
-    # Sinon dans try/finally : time.sleep(simulate_delay), create_reservation_in_mongo(...),
-    # invalidate_city_cache(...) si succès, et release_room_lock(room_id, token) dans finally.
-    return create_reservation_in_mongo(
-        client_nom=client_nom,
-        hotel_id=hotel_id,
-        room_id=room_id,
-        date_debut=date_debut,
-        date_fin=date_fin,
-    )
+    token = acquire_room_lock(room_id)
+    if token is None:
+        return {
+            "success": False,
+            "locked_by_redis": True,
+            "error": "Chambre en cours de réservation.",
+        }
+
+    try:
+        if simulate_delay > 0:
+            time.sleep(simulate_delay)
+        result = create_reservation_in_mongo(
+            client_nom=client_nom,
+            hotel_id=hotel_id,
+            room_id=room_id,
+            date_debut=date_debut,
+            date_fin=date_fin,
+        )
+        if result.get("success"):
+            invalidate_city_cache(result["reservation"]["ville"])
+        return {**result, "locked_by_redis": False}
+    finally:
+        release_room_lock(room_id, token)
 
 
 def demo_concurrent_reservations(
@@ -110,11 +137,83 @@ def demo_concurrent_reservations(
     date_debut: str = "2026-12-20",
     date_fin: str = "2026-12-25",
 ) -> list[dict]:
-    # TODO: lancer 2 threads synchronisés avec threading.Barrier(2) appelant book_room_safely(..., simulate_delay=0.5)
-    # sur la même chambre et retourner les résultats des deux threads
-    raise NotImplementedError("demo_concurrent_reservations non implémenté")
+    barrier = threading.Barrier(2)
+    results: dict[str, dict] = {}
+
+    def reserve(client_nom: str) -> None:
+        barrier.wait()
+        results[client_nom] = book_room_safely(
+            client_nom=client_nom,
+            hotel_id=hotel_id,
+            room_id=room_id,
+            date_debut=date_debut,
+            date_fin=date_fin,
+            simulate_delay=0.4,
+        )
+
+    threads = [
+        threading.Thread(target=reserve, args=(client_nom,))
+        for client_nom in ("Alice", "Bob")
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    # Remove only the successful demo booking so repeated demonstrations stay isolated.
+    reservation_ids = [
+        result["reservation"]["_id"]
+        for result in results.values()
+        if result.get("success")
+    ]
+    if reservation_ids:
+        get_db().reservations.delete_many({"_id": {"$in": reservation_ids}})
+    return [results[name] for name in ("Alice", "Bob")]
+
+
+def query_1_inspect_city_cache(ville: str = "Agadir", limit: int = 20) -> dict:
+    """Inspect the city cache entry; limit is retained for the mission-sheet interface."""
+    r = get_redis_client()
+    key = _build_city_cache_key(ville)
+    value = r.get(key)
+    return {
+        "key": key,
+        "exists": bool(r.exists(key)),
+        "ttl": int(r.ttl(key)),
+        "size_bytes": len(value.encode("utf-8")) if value is not None else 0,
+    }
+
+
+def query_2_inspect_active_locks() -> list[dict]:
+    r = get_redis_client()
+    active_locks = []
+    for key in r.scan_iter(match="lock:room:*"):
+        active_locks.append(
+            {
+                "key": key,
+                "holder": r.get(key),
+                "ttl": int(r.ttl(key)),
+            }
+        )
+    return active_locks
 
 
 if __name__ == "__main__":
     r = get_redis_client()
     print("Redis ping:", r.ping())
+    miss = get_hotels_by_city_cached("Agadir")
+    hit = get_hotels_by_city_cached("Agadir")
+    print(f"Cache {miss['source']} : {miss['duration_ms']} ms, TTL {miss['ttl']} s")
+    print(f"Cache {hit['source']} : {hit['duration_ms']} ms, TTL {hit['ttl']} s")
+    print("Inspection cache:", query_1_inspect_city_cache())
+
+    lock_room_id = "redis-demo-inspection"
+    lock_token = acquire_room_lock(lock_room_id)
+    try:
+        print("Verrou actif:", r.get(f"lock:room:{lock_room_id}"))
+        print("Inspection verrous:", query_2_inspect_active_locks())
+    finally:
+        if lock_token:
+            release_room_lock(lock_room_id, lock_token)
+
+    print("Réservations simultanées:", demo_concurrent_reservations())
