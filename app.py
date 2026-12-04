@@ -90,6 +90,8 @@ with tab_semantique:
                     ville=ville_arg,
                     prix_max=float(filtre_prix),
                 )
+            if not resultats:
+                st.info("Aucun établissement ne correspond à vos critères.")
             for h in resultats:
                 with st.container(border=True):
                     st.markdown(
@@ -97,6 +99,10 @@ with tab_semantique:
                     )
                     st.write(h["description"])
                     st.caption(f"Dès {h['prix_min']:.0f} €/nuit · Note moyenne : {h['note_moyenne']}/5")
+                    avis = h.get("avis_recents") or []
+                    if avis:
+                        dernier = avis[0]
+                        st.caption(f"Dernier avis ({dernier['note']}/5 — {dernier['auteur']}) : « {dernier['commentaire']} »")
         except NotImplementedError as exc:
             st.warning(f"Recherche par description en attente d'activation : {exc}")
 
