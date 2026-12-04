@@ -22,5 +22,5 @@ data/
 .DS_Store
 Thumbs.db
 
-# Document de planification local (optionnel : retirez cette ligne si vous voulez versionner le PDF)
+# PDF locaux
 *.pdf

@@ -28,22 +28,22 @@ def menu_recherche_ville() -> None:
 
 
 def menu_recherche_description() -> None:
-    try:
-        nb_index = sync_hotels_to_chroma(force_reindex=False)
-        print(f"\nCollection ChromaDB prête ({nb_index} hôtels indexés).")
-        query = (
-            input("Description recherchée (défaut: hôtel calme près de la mer) : ").strip()
-            or "hôtel calme près de la mer"
-        )
-        ville = input("Filtrer par ville (Entrée pour toutes) : ").strip() or None
-        resultats = search_by_description(query_text=query, n_results=5, ville=ville)
-        print(f"\nTop {len(resultats)} résultats :")
-        for h in resultats:
-            score = h.get("score_similarite", "N/A")
-            print(f"  [{h['_id']}] {h['nom']} ({h['ville']}) | Score: {score} | Dès {h['prix_min']:.0f} EUR")
-            print(f"    {h['description']}")
-    except NotImplementedError as exc:
-        print(f"\nModule ChromaDB non encore implémenté : {exc}")
+    nb_index = sync_hotels_to_chroma(force_reindex=False)
+    print(f"\nIndex sémantique prêt ({nb_index} hôtels indexés).")
+    query = (
+        input("Description recherchée (défaut: hôtel calme près de la mer) : ").strip()
+        or "hôtel calme près de la mer"
+    )
+    ville = input("Filtrer par ville (Entrée pour toutes) : ").strip() or None
+    resultats = search_by_description(query_text=query, n_results=5, ville=ville)
+    if not resultats:
+        print("\nAucun établissement trouvé pour ces critères.")
+        return
+    print(f"\nTop {len(resultats)} résultats :")
+    for h in resultats:
+        score = h.get("score_similarite", "N/A")
+        print(f"  [{h['_id']}] {h['nom']} ({h['ville']}) | Score: {score} | Dès {h['prix_min']:.0f} EUR")
+        print(f"    {h['description']}")
 
 
 def menu_reserver_chambre() -> None:
@@ -72,12 +72,9 @@ def menu_reserver_chambre() -> None:
 
 def menu_demo_concurrence() -> None:
     print("\nTest de 2 réservations simultanées sur la même chambre...")
-    try:
-        rapports = demo_concurrent_reservations()
-        for item in rapports:
-            print(" ", item)
-    except NotImplementedError as exc:
-        print(f"Démo concurrence non encore implémentée : {exc}")
+    rapports = demo_concurrent_reservations()
+    for item in rapports:
+        print(" ", item)
 
 
 def menu_statistiques() -> None:
@@ -95,12 +92,12 @@ def menu_statistiques() -> None:
 
 def main() -> None:
     while True:
-        print("\nRESERVHOTEL - Menu principal")
+        print("\nRéservation hôtelière - Menu principal")
         print("  1. Rechercher les hôtels d'une ville")
-        print("  2. Rechercher par description (ChromaDB)")
+        print("  2. Rechercher par description")
         print("  3. Réserver une chambre")
         print("  4. Démontrer 2 réservations simultanées")
-        print("  5. Statistiques des bases")
+        print("  5. Statistiques")
         print("  0. Quitter")
         choix = input("\nChoix : ").strip()
 

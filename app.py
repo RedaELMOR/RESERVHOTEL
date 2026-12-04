@@ -80,31 +80,28 @@ with tab_semantique:
     lancer_desc = c_f3.button("Rechercher", key="btn_desc", type="primary", icon=":material/travel_explore:", width="stretch")
 
     if lancer_desc:
-        try:
-            with st.spinner("Recherche en cours..."):
-                sync_hotels_to_chroma(force_reindex=False)
-                ville_arg = None if filtre_ville == "Toutes les villes" else filtre_ville
-                resultats = search_by_description(
-                    query_text=prompt_desc,
-                    n_results=5,
-                    ville=ville_arg,
-                    prix_max=float(filtre_prix),
+        with st.spinner("Recherche en cours..."):
+            sync_hotels_to_chroma(force_reindex=False)
+            ville_arg = None if filtre_ville == "Toutes les villes" else filtre_ville
+            resultats = search_by_description(
+                query_text=prompt_desc,
+                n_results=5,
+                ville=ville_arg,
+                prix_max=float(filtre_prix),
+            )
+        if not resultats:
+            st.info("Aucun établissement ne correspond à vos critères.")
+        for h in resultats:
+            with st.container(border=True):
+                st.markdown(
+                    f"**{h['nom']}** — {h['ville']} ({h['etoiles']}*) · Pertinence : `{h.get('score_similarite', 'N/A')}`"
                 )
-            if not resultats:
-                st.info("Aucun établissement ne correspond à vos critères.")
-            for h in resultats:
-                with st.container(border=True):
-                    st.markdown(
-                        f"**{h['nom']}** — {h['ville']} ({h['etoiles']}*) · Pertinence : `{h.get('score_similarite', 'N/A')}`"
-                    )
-                    st.write(h["description"])
-                    st.caption(f"Dès {h['prix_min']:.0f} €/nuit · Note moyenne : {h['note_moyenne']}/5")
-                    avis = h.get("avis_recents") or []
-                    if avis:
-                        dernier = avis[0]
-                        st.caption(f"Dernier avis ({dernier['note']}/5 — {dernier['auteur']}) : « {dernier['commentaire']} »")
-        except NotImplementedError as exc:
-            st.warning(f"Recherche par description en attente d'activation : {exc}")
+                st.write(h["description"])
+                st.caption(f"Dès {h['prix_min']:.0f} €/nuit · Note moyenne : {h['note_moyenne']}/5")
+                avis = h.get("avis_recents") or []
+                if avis:
+                    dernier = avis[0]
+                    st.caption(f"Dernier avis ({dernier['note']}/5 — {dernier['auteur']}) : « {dernier['commentaire']} »")
 
 with tab_resa:
     col_form, col_bonus = st.columns(2)
@@ -156,11 +153,8 @@ with tab_resa:
                 "l'absence de double réservation."
             )
             if st.button("Lancer la simulation", icon=":material/bolt:", width="stretch"):
-                try:
-                    logs = demo_concurrent_reservations()
-                    st.json(logs)
-                except NotImplementedError as exc:
-                    st.warning(f"Simulation de concurrence en attente d'activation : {exc}")
+                logs = demo_concurrent_reservations()
+                st.json(logs)
 
 with tab_stats:
     st.subheader("Statistiques par ville")
